@@ -1,0 +1,70 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/sirupsen/logrus"
+)
+
+type Server struct {
+	server *http.Server
+	addr   string
+}
+
+func NewServer(addr string, readingTimeout time.Duration) *Server {
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	server := &http.Server{
+		Handler:     r,
+		ReadTimeout: readingTimeout,
+		Addr:        addr,
+	}
+	return &Server{
+		server: server,
+		addr:   addr,
+	}
+}
+
+func (s *Server) RunServer() error {
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	errorChan := make(chan error, 1)
+	defer signal.Stop(stop)
+
+	go func() {
+		defer close(errorChan)
+		ln, err := net.Listen("tcp", s.addr)
+		if err != nil {
+			errorChan <- err
+			return
+		}
+
+		logrus.Infof("Server has been started on port %v\n", s.addr)
+		if err := s.server.Serve(ln); err != nil {
+			if !errors.Is(err, http.ErrServerClosed) {
+				errorChan <- err
+			}
+		}
+	}()
+
+	select {
+	case <-stop:
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second*3)
+		defer cancel()
+		if err := s.server.Shutdown(ctx); err != nil {
+			return err
+		}
+		logrus.Info("Server has been shutdown properly\n")
+	case err := <-errorChan:
+		return err
+	}
+	return nil
+}
