@@ -10,20 +10,28 @@ import (
 	"syscall"
 	"time"
 
+	httpHandlers "github.com/HellsKitchen99/ticket-service/internal/handlers/http"
+	"github.com/HellsKitchen99/ticket-service/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 )
+
+func NewRouter(auth *service.Auth) http.Handler {
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+	httpHandlers.RegisterAuthRoutes(router, auth)
+	return router
+}
 
 type Server struct {
 	server *http.Server
 	addr   string
 }
 
-func NewServer(addr string, readingTimeout time.Duration) *Server {
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.New()
+func NewServer(addr string, readingTimeout time.Duration, handler http.Handler) *Server {
 	server := &http.Server{
-		Handler:     r,
+		Handler:     handler,
 		ReadTimeout: readingTimeout,
 		Addr:        addr,
 	}
