@@ -1,10 +1,17 @@
 package build
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
 	"github.com/HellsKitchen99/ticket-service/internal/config"
+	"github.com/HellsKitchen99/ticket-service/internal/handlers/http"
 	"github.com/HellsKitchen99/ticket-service/internal/security"
 	"github.com/HellsKitchen99/ticket-service/internal/server"
 	"github.com/HellsKitchen99/ticket-service/internal/service"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func Run() error {
@@ -27,9 +34,32 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	server := server.NewServer(serverConfig.Addr, serverConfig.ServerRequestReadingTimeout, server.NewRouter(authService))
-	if err := server.RunServer(); err != nil {
-		return err
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" {
+		return fmt.Errorf("DATABASE_URL is required")
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	db, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return fmt.Errorf("create PostgreSQL pool: %w", err)
+	}
+	defer db.Close()
+
+	if err := db.Ping(ctx); err != nil {
+		return fmt.Errorf("connect to PostgreSQL: %w", err)
+	}
+
+	router := server.NewRouter(authService)
+	http.RegisterTicketRoutes(router, authService, db)
+
+	appServer := server.NewServer(
+		serverConfig.Addr,
+		serverConfig.ServerRequestReadingTimeout,
+		router,
+	)
+	return appServer.RunServer()
 	return nil
 }
