@@ -14,13 +14,21 @@ import (
 	"github.com/HellsKitchen99/ticket-service/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
+
+	_ "embed"
 )
 
-func NewRouter(auth *service.Auth) http.Handler {
+//go:embed index.html
+var indexHTML []byte
+
+func NewRouter(auth *service.Auth) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
 	httpHandlers.RegisterAuthRoutes(router, auth)
+	router.GET("/", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", indexHTML)
+	})
 	return router
 }
 
