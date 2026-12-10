@@ -18,6 +18,7 @@ func RegisterAuthRoutes(router *gin.Engine, auth *service.Auth) {
 	protected.GET("/auth/me", profile)
 	protected.GET("/student/me", requireRole(domain.RoleStudent), profile)
 	protected.GET("/commandant/me", requireRole(domain.RoleCommandant), profile)
+	protected.GET("/commandant/tickets", requireRole(domain.RoleCommandant), demoTickets)
 }
 
 func login(auth *service.Auth) gin.HandlerFunc {
@@ -80,4 +81,12 @@ func requireRole(role domain.Role) gin.HandlerFunc {
 func profile(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, c.MustGet(userContextKey))
+}
+
+func demoTickets(c *gin.Context) {
+	c.JSON(http.StatusOK, []gin.H{
+		{"id": 1, "room": "204", "description": "Не работает розетка", "status": "Новая"},
+		{"id": 2, "room": "315", "description": "Протекает кран", "status": "В работе"},
+		{"id": 3, "room": "108", "description": "Не закрывается окно", "status": "Выполнена"},
+	})
 }
