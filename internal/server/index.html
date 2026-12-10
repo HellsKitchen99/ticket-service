@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Заявки общежития</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      background: #f1f5f9;
+      color: #172033;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+
+    main { max-width: 800px; margin: 48px auto; padding: 0 16px; }
+    h1 { margin: 0 0 20px; font-size: clamp(24px, 5vw, 32px); }
+    h2 { margin: 0; }
+    h3 { margin: 24px 0 12px; }
+    #profile, #student-note { color: #475569; }
+
+    .panel {
+      background: #fff;
+      padding: clamp(16px, 5vw, 28px);
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      box-shadow: 0 4px 16px #0f172a0b;
+    }
+
+    #login-panel { max-width: 400px; margin: 0 auto; }
+    form { margin-top: 20px; }
+    label { display: grid; gap: 6px; margin-bottom: 14px; }
+
+    input, button {
+      font: inherit;
+      padding: 9px 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+    }
+
+    input { width: 100%; }
+    button { cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+
+    input:focus-visible, button:focus-visible {
+      outline: 2px solid #2563eb;
+      outline-offset: 3px;
+    }
+
+    button[type="submit"] {
+      background: #1d4ed8;
+      border-color: #1d4ed8;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    button[type="submit"]:hover { background: #1e40af; }
+    #logout { background: #fff; color: #172033; }
+    #logout:hover { background: #f1f5f9; }
+    #error { color: #b91c1c; margin-bottom: 0; }
+
+    .account-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    #profile { margin: 4px 0 0; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    thead { background: #f8fafc; }
+
+    .status {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #334155;
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .status[data-status="Новая"] { background: #dbeafe; color: #1e40af; }
+    .status[data-status="В работе"] { background: #fef3c7; color: #92400e; }
+    .status[data-status="Выполнена"] { background: #dcfce7; color: #166534; }
+    #ticket-form { max-width: 480px; }
+
+#ticket-form textarea {
+  width: 100%;
+  padding: 9px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font: inherit;
+  resize: vertical;
+}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Заявки общежития</h1>
+
+    <section id="login-panel" class="panel">
+      <h2>Вход</h2>
+      <form id="login-form">
+        <label>
+          Логин
+          <input name="login" autocomplete="username" required>
+        </label>
+        <label>
+          Пароль
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button type="submit">Войти</button>
+      </form>
+      <p id="error" role="alert" hidden></p>
+    </section>
+
+    <section id="account-panel" class="panel" hidden>
+      <header class="account-header">
+        <div>
+          <h2>Личный кабинет</h2>
+          <p id="profile"></p>
+        </div>
+        <button id="logout" type="button">Выйти</button>
+      </header>
+
+      <p id="student-note" hidden>Общий список заявок доступен коменданту.</p>
+
+      <form id="ticket-form" hidden>
+  <h3>Новая заявка</h3>
+
+  <label>
+    Номер комнаты
+    <input name="room" maxlength="20" required>
+  </label>
+
+  <label>
+    Описание проблемы
+    <textarea name="description" rows="4" maxlength="1000" required></textarea>
+  </label>
+
+  <button type="submit">Отправить заявку</button>
+  <p id="ticket-result" role="status"></p>
+</form>
+
+      <div id="tickets" hidden>
+        <h3>Демонстрационные заявки</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">№</th>
+                <th scope="col">Комната</th>
+                <th scope="col">Описание</th>
+                <th scope="col">Статус</th>
+              </tr>
+            </thead>
+            <tbody id="ticket-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const form = document.querySelector('#login-form');
+    const loginPanel = document.querySelector('#login-panel');
+    const accountPanel = document.querySelector('#account-panel');
+    const error = document.querySelector('#error');
+    const profile = document.querySelector('#profile');
+    const studentNote = document.querySelector('#student-note');
+    const ticketsPanel = document.querySelector('#tickets');
+    const rows = document.querySelector('#ticket-rows');
+    const submit = form.querySelector('button');
+
+    const ticketForm = document.querySelector('#ticket-form');
+const ticketResult = document.querySelector('#ticket-result');
+const ticketSubmit = ticketForm.querySelector('button');
+let accessToken = null;
+
+ticketForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  ticketSubmit.disabled = true;
+  ticketResult.textContent = 'Отправляем заявку…';
+
+  try {
+    const response = await fetch('/student/tickets', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`
+      },
+      body: JSON.stringify(Object.fromEntries(new FormData(ticketForm)))
+    });
+
+    if (response.status === 401) {
+      throw new Error('Выйди и войди снова, чтобы отправить заявку.');
+    }
+
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || 'Не удалось отправить заявку.');
+    }
+
+    ticketForm.reset();
+    ticketResult.textContent = `Заявка № ${data.id} зарегистрирована. Статус: «Новая».`;
+  } catch (err) {
+    ticketResult.textContent = err.message;
+  } finally {
+    ticketSubmit.disabled = false;
+  }
+});
+
+    async function getJSON(path, token) {
+      const response = await fetch(path, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) {
+        throw new Error(`Ошибка запроса (${response.status}).`);
+      }
+      return response.json();
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      error.hidden = true;
+      submit.disabled = true;
+
+      try {
+        const response = await fetch('/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.fromEntries(new FormData(form)))
+        });
+
+        if (response.status === 401) {
+          throw new Error('Неверный логин или пароль.');
+        }
+        if (!response.ok) {
+          throw new Error(`Не удалось войти (${response.status}).`);
+        }
+
+        const { access_token: token } = await response.json();
+        const user = await getJSON('/auth/me', token);
+        const isCommandant = user.role === 'commandant';
+
+        rows.replaceChildren();
+
+        if (isCommandant) {
+          const tickets = await getJSON('/commandant/tickets', token);
+
+          for (const ticket of tickets) {
+            const row = rows.insertRow();
+
+            for (const value of [ticket.id, ticket.room, ticket.description]) {
+              row.insertCell().textContent = value;
+            }
+
+            const status = document.createElement('span');
+            status.className = 'status';
+            status.dataset.status = ticket.status;
+            status.textContent = ticket.status;
+            row.insertCell().append(status);
+          }
+        }
+
+        const role = isCommandant ? 'Комендант' : 'Студент';
+        profile.textContent = `${user.login} · ${role}`;
+        ticketsPanel.hidden = !isCommandant;
+        studentNote.hidden = isCommandant;
+        accessToken = token;
+ticketForm.hidden = isCommandant;
+        form.reset();
+        loginPanel.hidden = true;
+        accountPanel.hidden = false;
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    document.querySelector('#logout').addEventListener('click', () => {
+  accessToken = null;
+  ticketForm.hidden = true;
+  ticketForm.reset();
+  ticketResult.textContent = '';
+
+  accountPanel.hidden = true;
+  ticketsPanel.hidden = true;
+  studentNote.hidden = true;
+  profile.textContent = '';
+  rows.replaceChildren();
+  loginPanel.hidden = false;
+  form.elements.login.focus();
+});
+  </script>
+</body>
+</html>
