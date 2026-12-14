@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/HellsKitchen99/ticket-service/internal/config"
-	"github.com/HellsKitchen99/ticket-service/internal/handlers/http"
+	httpHandlers "github.com/HellsKitchen99/ticket-service/internal/handlers/http"
+	"github.com/HellsKitchen99/ticket-service/internal/repository"
 	"github.com/HellsKitchen99/ticket-service/internal/security"
 	"github.com/HellsKitchen99/ticket-service/internal/server"
 	"github.com/HellsKitchen99/ticket-service/internal/service"
@@ -15,25 +16,30 @@ import (
 )
 
 func Run() error {
-	// env load
 	if err := config.LoadEnv(); err != nil {
 		return err
 	}
 
-	// server config load
 	serverConfig, err := config.LoadServerConfig()
 	if err != nil {
 		return err
 	}
+
 	authConfig, err := config.LoadAuthConfig()
 	if err != nil {
 		return err
 	}
+
 	tokens := security.NewJWT(authConfig.Secret, authConfig.AccessTokenTTL)
-	authService, err := service.NewAuth(tokens, authConfig.StudentPassword, authConfig.CommandantPassword)
+	authService, err := service.NewAuth(
+		tokens,
+		authConfig.StudentPassword,
+		authConfig.CommandantPassword,
+	)
 	if err != nil {
 		return err
 	}
+
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		return fmt.Errorf("DATABASE_URL is required")
@@ -48,12 +54,17 @@ func Run() error {
 	}
 	defer db.Close()
 
-	if err := db.Ping(ctx); err != nil {
+	err = db.Ping(ctx)
+	cancel()
+	if err != nil {
 		return fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 
+	ticketRepo := repository.NewTicketRepository(db)
+	ticketService := service.NewTicketService(ticketRepo)
+
 	router := server.NewRouter(authService)
-	http.RegisterTicketRoutes(router, authService, db)
+	httpHandlers.RegisterTicketRoutes(router, authService, ticketService)
 
 	appServer := server.NewServer(
 		serverConfig.Addr,
@@ -61,5 +72,4 @@ func Run() error {
 		router,
 	)
 	return appServer.RunServer()
-	return nil
 }
