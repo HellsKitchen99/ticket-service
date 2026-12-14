@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/HellsKitchen99/ticket-service/internal/domain"
 	"github.com/HellsKitchen99/ticket-service/internal/service"
@@ -11,6 +12,11 @@ import (
 )
 
 const userContextKey = "auth.user"
+
+type AuthService interface {
+	Login(login, password string) (string, time.Time, error)
+	Authenticate(token string) (domain.User, bool)
+}
 
 func RegisterAuthRoutes(router *gin.Engine, auth *service.Auth) {
 	router.POST("/auth/login", login(auth))
@@ -21,7 +27,7 @@ func RegisterAuthRoutes(router *gin.Engine, auth *service.Auth) {
 	protected.GET("/commandant/tickets", requireRole(domain.RoleCommandant), demoTickets)
 }
 
-func login(auth *service.Auth) gin.HandlerFunc {
+func login(auth AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var input struct {
 			Login    string `json:"login" binding:"required"`
@@ -46,7 +52,7 @@ func login(auth *service.Auth) gin.HandlerFunc {
 	}
 }
 
-func authenticate(auth *service.Auth) gin.HandlerFunc {
+func authenticate(auth AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := strings.Fields(c.GetHeader("Authorization"))
 		if len(header) != 2 || !strings.EqualFold(header[0], "Bearer") {
