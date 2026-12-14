@@ -99,6 +99,23 @@
   font: inherit;
   resize: vertical;
 }
+    #ticket-filters { max-width: 360px; margin-bottom: 16px; }
+    #ticket-filters select {
+      font: inherit;
+      padding: 9px 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #fff;
+    }
+    #ticket-details {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font: inherit;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 12px;
+    }
   </style>
 </head>
 <body>
@@ -150,7 +167,24 @@
 </form>
 
       <div id="tickets" hidden>
-        <h3>Демонстрационные заявки</h3>
+        <h3>Заявки общежития</h3>
+        <form id="ticket-filters">
+          <label>
+            Комната
+            <input name="room" maxlength="20">
+          </label>
+          <label>
+            Статус
+            <select name="status">
+              <option value="">Все статусы</option>
+              <option value="new">Новая</option>
+              <option value="in_progress">В работе</option>
+              <option value="completed">Выполнена</option>
+            </select>
+          </label>
+          <button type="submit">Найти</button>
+        </form>
+        <p id="ticket-list-message" role="status" hidden></p>
         <div class="table-wrap">
           <table>
             <thead>
@@ -164,6 +198,7 @@
             <tbody id="ticket-rows"></tbody>
           </table>
         </div>
+        <p id="ticket-details" role="status" hidden></p>
       </div>
     </section>
   </main>
@@ -217,6 +252,90 @@ ticketForm.addEventListener('submit', async (event) => {
   }
 });
 
+    const ticketFilters = document.querySelector('#ticket-filters');
+    const ticketListMessage = document.querySelector('#ticket-list-message');
+    const ticketDetails = document.querySelector('#ticket-details');
+    const filterButton = ticketFilters.querySelector('button');
+    const statusLabels = new Map([
+      ['new', 'Новая'],
+      ['in_progress', 'В работе'],
+      ['completed', 'Выполнена']
+    ]);
+    let detailsRequest = 0;
+
+    function clearTicketDetails() {
+      detailsRequest++;
+      ticketDetails.hidden = true;
+      ticketDetails.textContent = '';
+    }
+
+    async function showTicketDetails(id, token) {
+      const request = ++detailsRequest;
+      ticketDetails.hidden = false;
+      ticketDetails.textContent = 'Загружаем заявку…';
+      try {
+        const ticket = await getJSON(`/commandant/tickets/${id}`, token);
+        if (token !== accessToken || request !== detailsRequest) return;
+        ticketDetails.textContent = [
+          `Заявка № ${ticket.id}`,
+          `Комната: ${ticket.room}`,
+          `Автор: ${ticket.student_id}`,
+          `Статус: ${statusLabels.get(ticket.status) ?? ticket.status}`,
+          `Создана: ${new Date(ticket.created_at).toLocaleString('ru-RU')}`,
+          `Описание: ${ticket.description}`
+        ].join('\n');
+      } catch (err) {
+        if (token === accessToken && request === detailsRequest) {
+          ticketDetails.textContent = err.message;
+        }
+      }
+    }
+
+    async function loadTickets(token) {
+      const params = new URLSearchParams(new FormData(ticketFilters));
+      const tickets = await getJSON(`/commandant/tickets?${params}`, token);
+      if (token !== accessToken) return;
+
+      rows.replaceChildren();
+      ticketListMessage.textContent = tickets.length ? '' : 'Заявки не найдены.';
+      ticketListMessage.hidden = tickets.length > 0;
+
+      for (const ticket of tickets) {
+        const row = rows.insertRow();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = `№ ${ticket.id}`;
+        button.addEventListener('click', () => showTicketDetails(ticket.id, token));
+        row.insertCell().append(button);
+        row.insertCell().textContent = ticket.room;
+        row.insertCell().textContent = ticket.description;
+
+        const status = document.createElement('span');
+        const label = statusLabels.get(ticket.status) ?? ticket.status;
+        status.className = 'status';
+        status.dataset.status = label;
+        status.textContent = label;
+        row.insertCell().append(status);
+      }
+    }
+
+    ticketFilters.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const token = accessToken;
+      filterButton.disabled = true;
+      clearTicketDetails();
+      rows.replaceChildren();
+      ticketListMessage.textContent = 'Загружаем заявки…';
+      ticketListMessage.hidden = false;
+      try {
+        await loadTickets(token);
+      } catch (err) {
+        if (token === accessToken) ticketListMessage.textContent = err.message;
+      } finally {
+        filterButton.disabled = false;
+      }
+    });
+
     async function getJSON(path, token) {
       const response = await fetch(path, {
         headers: { Authorization: `Bearer ${token}` }
@@ -250,36 +369,22 @@ ticketForm.addEventListener('submit', async (event) => {
         const user = await getJSON('/auth/me', token);
         const isCommandant = user.role === 'commandant';
 
-        rows.replaceChildren();
-
+        accessToken = token;
         if (isCommandant) {
-          const tickets = await getJSON('/commandant/tickets', token);
-
-          for (const ticket of tickets) {
-            const row = rows.insertRow();
-
-            for (const value of [ticket.id, ticket.room, ticket.description]) {
-              row.insertCell().textContent = value;
-            }
-
-            const status = document.createElement('span');
-            status.className = 'status';
-            status.dataset.status = ticket.status;
-            status.textContent = ticket.status;
-            row.insertCell().append(status);
-          }
+          ticketFilters.reset();
+          await loadTickets(token);
         }
 
         const role = isCommandant ? 'Комендант' : 'Студент';
         profile.textContent = `${user.login} · ${role}`;
         ticketsPanel.hidden = !isCommandant;
         studentNote.hidden = isCommandant;
-        accessToken = token;
-ticketForm.hidden = isCommandant;
+        ticketForm.hidden = isCommandant;
         form.reset();
         loginPanel.hidden = true;
         accountPanel.hidden = false;
       } catch (err) {
+        accessToken = null;
         error.textContent = err.message;
         error.hidden = false;
       } finally {
@@ -289,6 +394,10 @@ ticketForm.hidden = isCommandant;
 
     document.querySelector('#logout').addEventListener('click', () => {
   accessToken = null;
+  ticketFilters.reset();
+  ticketListMessage.hidden = true;
+  ticketListMessage.textContent = '';
+  clearTicketDetails();
   ticketForm.hidden = true;
   ticketForm.reset();
   ticketResult.textContent = '';
