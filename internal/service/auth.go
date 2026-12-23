@@ -1,59 +1,93 @@
 package service
 
 import (
+	"context"
 	"errors"
-	"fmt"
+	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/HellsKitchen99/ticket-service/internal/domain"
 	"github.com/HellsKitchen99/ticket-service/internal/security"
 	"golang.org/x/crypto/bcrypt"
 )
 
-var ErrInvalidCredentials = errors.New("invalid credentials")
+var (
+	ErrInvalidCredentials  = errors.New("invalid credentials")
+	ErrInvalidRegistration = errors.New("invalid registration")
+	ErrLoginTaken          = errors.New("login already taken")
+	loginPattern           = regexp.MustCompile(`^[a-z0-9_-]{3,32}$`)
+)
 
-type account struct {
-	user domain.User
-	hash []byte
+type UserRepository interface {
+	CreateStudent(context.Context, string, []byte) (bool, error)
+	Seed(context.Context, domain.User, []byte) error
+	FindByLogin(context.Context, string) (domain.User, []byte, bool, error)
+	FindByID(context.Context, string) (domain.User, bool, error)
 }
 
 type Auth struct {
-	tokens   *security.JWT
-	accounts map[string]account
+	tokens *security.JWT
+	users  UserRepository
 }
 
-func NewAuth(tokens *security.JWT, studentPassword, commandantPassword string) (*Auth, error) {
-	s := &Auth{tokens: tokens, accounts: make(map[string]account, 2)}
-	for role, password := range map[domain.Role]string{
-		domain.RoleStudent: studentPassword, domain.RoleCommandant: commandantPassword,
-	} {
-		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-		if err != nil {
-			return nil, fmt.Errorf("hash %s bootstrap password: %w", role, err)
-		}
-		login := string(role)
-		s.accounts[login] = account{user: domain.User{ID: login, Login: login, Role: role}, hash: hash}
-	}
-	return s, nil
+func NewAuth(tokens *security.JWT, users UserRepository) *Auth {
+	return &Auth{tokens: tokens, users: users}
 }
 
-func (s *Auth) Login(login, password string) (string, time.Time, error) {
-	entry, exists := s.accounts[login]
-	hash := entry.hash
-	if !exists {
-		hash = s.accounts[string(domain.RoleStudent)].hash
+func (s *Auth) SeedAccount(ctx context.Context, role domain.Role, password string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
 	}
-	if err := bcrypt.CompareHashAndPassword(hash, []byte(password)); err != nil || !exists {
+	login := string(role)
+	return s.users.Seed(ctx, domain.User{ID: login, Login: login, Role: role}, hash)
+}
+
+func (s *Auth) Register(ctx context.Context, login, password, confirmation string) error {
+	login = strings.ToLower(strings.TrimSpace(login))
+	if !loginPattern.MatchString(login) || utf8.RuneCountInString(password) < 8 ||
+		len(password) > 72 || password != confirmation {
+		return ErrInvalidRegistration
+	}
+	if login == string(domain.RoleStudent) || login == string(domain.RoleCommandant) {
+		return ErrLoginTaken
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	created, err := s.users.CreateStudent(ctx, login, hash)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return ErrLoginTaken
+	}
+	return nil
+}
+
+func (s *Auth) Login(ctx context.Context, login, password string) (string, time.Time, error) {
+	user, hash, found, err := s.users.FindByLogin(ctx, strings.ToLower(strings.TrimSpace(login)))
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if !found || bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
 		return "", time.Time{}, ErrInvalidCredentials
 	}
-	return s.tokens.Issue(entry.user)
+	return s.tokens.Issue(user)
 }
 
-func (s *Auth) Authenticate(token string) (domain.User, bool) {
+func (s *Auth) Authenticate(ctx context.Context, token string) (domain.User, bool, error) {
 	subject, role, err := s.tokens.Verify(token)
-	entry, exists := s.accounts[subject]
-	if err != nil || !exists || entry.user.Role != role {
-		return domain.User{}, false
+	if err != nil {
+		return domain.User{}, false, nil
 	}
-	return entry.user, true
+	user, found, err := s.users.FindByID(ctx, subject)
+	if err != nil || !found || user.Role != role {
+		return domain.User{}, false, err
+	}
+	return user, true, nil
 }
