@@ -9,6 +9,35 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ticket_user", "-d", "ticket_service"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    image: postgres:17
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ticket_dev_password
+    volumes:
+      - ./migrations:/migrations:ro
+    command: ["psql", "-h", "postgres", "-U", "ticket_user", "-d", "ticket_service", "-v", "ON_ERROR_STOP=1", "-1", "-f", "/migrations/0001_create_tickets.up.sql", "-f", "/migrations/0002_create_users.up.sql"]
+
+  app:
+    build: .
+    env_file:
+      - .env
+    environment:
+      SERVER_ADDRESS: ":5050"
+      DATABASE_URL: "postgres://ticket_user:ticket_dev_password@postgres:5432/ticket_service?sslmode=disable"
+    ports:
+      - "127.0.0.1:5050:5050"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   postgres_data:
