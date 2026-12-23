@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -14,12 +15,14 @@ import (
 const userContextKey = "auth.user"
 
 type AuthService interface {
-	Login(login, password string) (string, time.Time, error)
-	Authenticate(token string) (domain.User, bool)
+	Register(ctx context.Context, login, password, confirmation string) error
+	Login(ctx context.Context, login, password string) (string, time.Time, error)
+	Authenticate(ctx context.Context, token string) (domain.User, bool, error)
 }
 
-func RegisterAuthRoutes(router *gin.Engine, auth *service.Auth) {
+func RegisterAuthRoutes(router *gin.Engine, auth AuthService) {
 	router.POST("/auth/login", login(auth))
+	router.POST("/auth/register", register(auth))
 	protected := router.Group("", authenticate(auth))
 	protected.GET("/auth/me", profile)
 	protected.GET("/student/me", requireRole(domain.RoleStudent), profile)
@@ -37,7 +40,7 @@ func login(auth AuthService) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "login and password are required"})
 			return
 		}
-		signed, expiry, err := auth.Login(input.Login, input.Password)
+		signed, expiry, err := auth.Login(c.Request.Context(), input.Login, input.Password)
 		if errors.Is(err, service.ErrInvalidCredentials) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 			return
@@ -58,7 +61,11 @@ func authenticate(auth AuthService) gin.HandlerFunc {
 			unauthorized(c)
 			return
 		}
-		user, ok := auth.Authenticate(header[1])
+		user, ok, err := auth.Authenticate(c.Request.Context(), header[1])
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Не удалось проверить учётную запись."})
+			return
+		}
 		if !ok {
 			unauthorized(c)
 			return
@@ -86,4 +93,30 @@ func requireRole(role domain.Role) gin.HandlerFunc {
 func profile(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, c.MustGet(userContextKey))
+}
+
+func register(auth AuthService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var input struct {
+			Login        string `json:"login" binding:"required"`
+			Password     string `json:"password" binding:"required"`
+			Confirmation string `json:"password_confirmation" binding:"required"`
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите логин, пароль и подтверждение пароля."})
+			return
+		}
+		err := auth.Register(c.Request.Context(), input.Login, input.Password, input.Confirmation)
+		switch {
+		case errors.Is(err, service.ErrInvalidRegistration):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Логин: от 3 до 32 латинских букв, цифр, дефисов или подчёркиваний. Пароли должны совпадать, длина пароля — от 8 символов до 72 байт."})
+		case errors.Is(err, service.ErrLoginTaken):
+			c.JSON(http.StatusConflict, gin.H{"error": "Выберите другой логин."})
+		case err != nil:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось создать учётную запись."})
+		default:
+			c.Status(http.StatusCreated)
+		}
+	}
 }
