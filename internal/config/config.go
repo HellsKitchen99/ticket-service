@@ -41,8 +41,8 @@ func LoadAuthConfig() (AuthConfig, error) {
 
 	studentPassword := os.Getenv("STUDENT_PASSWORD")
 	commandantPassword := os.Getenv("COMMANDANT_PASSWORD")
-	if studentPassword == "" || commandantPassword == "" || studentPassword == commandantPassword {
-		return AuthConfig{}, fmt.Errorf("STUDENT_PASSWORD and COMMANDANT_PASSWORD must be set and distinct")
+	if commandantPassword == "" || studentPassword == commandantPassword {
+		return AuthConfig{}, fmt.Errorf("COMMANDANT_PASSWORD is required and must differ from STUDENT_PASSWORD")
 	}
 
 	return AuthConfig{
