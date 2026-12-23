@@ -21,6 +21,9 @@ import (
 //go:embed index.html
 var indexHTML []byte
 
+//go:embed app.js
+var appJS []byte
+
 func NewRouter(auth *service.Auth) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
@@ -28,6 +31,9 @@ func NewRouter(auth *service.Auth) *gin.Engine {
 	httpHandlers.RegisterAuthRoutes(router, auth)
 	router.GET("/", func(c *gin.Context) {
 		c.Data(http.StatusOK, "text/html; charset=utf-8", indexHTML)
+	})
+	router.GET("/app.js", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/javascript; charset=utf-8", appJS)
 	})
 	return router
 }
