@@ -19,7 +19,7 @@
     h1 { margin: 0 0 20px; font-size: clamp(24px, 5vw, 32px); }
     h2 { margin: 0; }
     h3 { margin: 24px 0 12px; }
-    #profile, #student-note { color: #475569; }
+    #profile { color: #475569; }
 
     .panel {
       background: #fff;
@@ -107,7 +107,7 @@
       border-radius: 8px;
       background: #fff;
     }
-    #ticket-details {
+    #ticket-details, #student-ticket-details {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
       font: inherit;
@@ -136,6 +136,23 @@
         <button type="submit">Войти</button>
       </form>
       <p id="error" role="alert" hidden></p>
+
+      <details id="registration">
+        <summary>Регистрация студента</summary>
+        <form id="register-form">
+          <label>Логин
+            <input name="login" autocomplete="username" minlength="3" maxlength="32" required>
+          </label>
+          <label>Пароль
+            <input name="password" type="password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <label>Подтверждение пароля
+            <input name="password_confirmation" type="password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <button type="submit">Зарегистрироваться</button>
+        </form>
+        <p id="register-message" role="status"></p>
+      </details>
     </section>
 
     <section id="account-panel" class="panel" hidden>
@@ -147,9 +164,9 @@
         <button id="logout" type="button">Выйти</button>
       </header>
 
-      <p id="student-note" hidden>Общий список заявок доступен коменданту.</p>
+      <section id="student-dashboard" hidden>
 
-      <form id="ticket-form" hidden>
+      <form id="ticket-form">
   <h3>Новая заявка</h3>
 
   <label>
@@ -165,6 +182,23 @@
   <button type="submit">Отправить заявку</button>
   <p id="ticket-result" role="status"></p>
 </form>
+
+        <h3>Мои заявки</h3>
+        <form id="student-filters">
+          <label>Статус
+            <select name="status">
+              <option value="">Все статусы</option>
+              <option value="new">Новая</option>
+              <option value="in_progress">В работе</option>
+              <option value="completed">Выполнена</option>
+            </select>
+          </label>
+          <button type="submit">Найти</button>
+        </form>
+        <p id="student-list-message" role="status"></p>
+        <ul id="student-tickets"></ul>
+        <p id="student-ticket-details" role="status" hidden></p>
+      </section>
 
       <div id="tickets" hidden>
         <h3>Заявки общежития</h3>
@@ -199,217 +233,18 @@
           </table>
         </div>
         <p id="ticket-details" role="status" hidden></p>
+        <form id="ticket-status-form" hidden>
+          <label>
+            Новый статус
+            <select name="status" required></select>
+          </label>
+          <button type="submit">Сохранить статус</button>
+        </form>
+        <p id="ticket-status-message" role="status"></p>
       </div>
     </section>
   </main>
 
-  <script>
-    const form = document.querySelector('#login-form');
-    const loginPanel = document.querySelector('#login-panel');
-    const accountPanel = document.querySelector('#account-panel');
-    const error = document.querySelector('#error');
-    const profile = document.querySelector('#profile');
-    const studentNote = document.querySelector('#student-note');
-    const ticketsPanel = document.querySelector('#tickets');
-    const rows = document.querySelector('#ticket-rows');
-    const submit = form.querySelector('button');
-
-    const ticketForm = document.querySelector('#ticket-form');
-const ticketResult = document.querySelector('#ticket-result');
-const ticketSubmit = ticketForm.querySelector('button');
-let accessToken = null;
-
-ticketForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  ticketSubmit.disabled = true;
-  ticketResult.textContent = 'Отправляем заявку…';
-
-  try {
-    const response = await fetch('/student/tickets', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`
-      },
-      body: JSON.stringify(Object.fromEntries(new FormData(ticketForm)))
-    });
-
-    if (response.status === 401) {
-      throw new Error('Выйди и войди снова, чтобы отправить заявку.');
-    }
-
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.error || 'Не удалось отправить заявку.');
-    }
-
-    ticketForm.reset();
-    ticketResult.textContent = `Заявка № ${data.id} зарегистрирована. Статус: «Новая».`;
-  } catch (err) {
-    ticketResult.textContent = err.message;
-  } finally {
-    ticketSubmit.disabled = false;
-  }
-});
-
-    const ticketFilters = document.querySelector('#ticket-filters');
-    const ticketListMessage = document.querySelector('#ticket-list-message');
-    const ticketDetails = document.querySelector('#ticket-details');
-    const filterButton = ticketFilters.querySelector('button');
-    const statusLabels = new Map([
-      ['new', 'Новая'],
-      ['in_progress', 'В работе'],
-      ['completed', 'Выполнена']
-    ]);
-    let detailsRequest = 0;
-
-    function clearTicketDetails() {
-      detailsRequest++;
-      ticketDetails.hidden = true;
-      ticketDetails.textContent = '';
-    }
-
-    async function showTicketDetails(id, token) {
-      const request = ++detailsRequest;
-      ticketDetails.hidden = false;
-      ticketDetails.textContent = 'Загружаем заявку…';
-      try {
-        const ticket = await getJSON(`/commandant/tickets/${id}`, token);
-        if (token !== accessToken || request !== detailsRequest) return;
-        ticketDetails.textContent = [
-          `Заявка № ${ticket.id}`,
-          `Комната: ${ticket.room}`,
-          `Автор: ${ticket.student_id}`,
-          `Статус: ${statusLabels.get(ticket.status) ?? ticket.status}`,
-          `Создана: ${new Date(ticket.created_at).toLocaleString('ru-RU')}`,
-          `Описание: ${ticket.description}`
-        ].join('\n');
-      } catch (err) {
-        if (token === accessToken && request === detailsRequest) {
-          ticketDetails.textContent = err.message;
-        }
-      }
-    }
-
-    async function loadTickets(token) {
-      const params = new URLSearchParams(new FormData(ticketFilters));
-      const tickets = await getJSON(`/commandant/tickets?${params}`, token);
-      if (token !== accessToken) return;
-
-      rows.replaceChildren();
-      ticketListMessage.textContent = tickets.length ? '' : 'Заявки не найдены.';
-      ticketListMessage.hidden = tickets.length > 0;
-
-      for (const ticket of tickets) {
-        const row = rows.insertRow();
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = `№ ${ticket.id}`;
-        button.addEventListener('click', () => showTicketDetails(ticket.id, token));
-        row.insertCell().append(button);
-        row.insertCell().textContent = ticket.room;
-        row.insertCell().textContent = ticket.description;
-
-        const status = document.createElement('span');
-        const label = statusLabels.get(ticket.status) ?? ticket.status;
-        status.className = 'status';
-        status.dataset.status = label;
-        status.textContent = label;
-        row.insertCell().append(status);
-      }
-    }
-
-    ticketFilters.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const token = accessToken;
-      filterButton.disabled = true;
-      clearTicketDetails();
-      rows.replaceChildren();
-      ticketListMessage.textContent = 'Загружаем заявки…';
-      ticketListMessage.hidden = false;
-      try {
-        await loadTickets(token);
-      } catch (err) {
-        if (token === accessToken) ticketListMessage.textContent = err.message;
-      } finally {
-        filterButton.disabled = false;
-      }
-    });
-
-    async function getJSON(path, token) {
-      const response = await fetch(path, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (!response.ok) {
-        throw new Error(`Ошибка запроса (${response.status}).`);
-      }
-      return response.json();
-    }
-
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      error.hidden = true;
-      submit.disabled = true;
-
-      try {
-        const response = await fetch('/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(Object.fromEntries(new FormData(form)))
-        });
-
-        if (response.status === 401) {
-          throw new Error('Неверный логин или пароль.');
-        }
-        if (!response.ok) {
-          throw new Error(`Не удалось войти (${response.status}).`);
-        }
-
-        const { access_token: token } = await response.json();
-        const user = await getJSON('/auth/me', token);
-        const isCommandant = user.role === 'commandant';
-
-        accessToken = token;
-        if (isCommandant) {
-          ticketFilters.reset();
-          await loadTickets(token);
-        }
-
-        const role = isCommandant ? 'Комендант' : 'Студент';
-        profile.textContent = `${user.login} · ${role}`;
-        ticketsPanel.hidden = !isCommandant;
-        studentNote.hidden = isCommandant;
-        ticketForm.hidden = isCommandant;
-        form.reset();
-        loginPanel.hidden = true;
-        accountPanel.hidden = false;
-      } catch (err) {
-        accessToken = null;
-        error.textContent = err.message;
-        error.hidden = false;
-      } finally {
-        submit.disabled = false;
-      }
-    });
-
-    document.querySelector('#logout').addEventListener('click', () => {
-  accessToken = null;
-  ticketFilters.reset();
-  ticketListMessage.hidden = true;
-  ticketListMessage.textContent = '';
-  clearTicketDetails();
-  ticketForm.hidden = true;
-  ticketForm.reset();
-  ticketResult.textContent = '';
-
-  accountPanel.hidden = true;
-  ticketsPanel.hidden = true;
-  studentNote.hidden = true;
-  profile.textContent = '';
-  rows.replaceChildren();
-  loginPanel.hidden = false;
-  form.elements.login.focus();
-});
-  </script>
+  <script src="/app.js" defer></script>
 </body>
 </html>
