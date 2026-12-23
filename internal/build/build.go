@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/HellsKitchen99/ticket-service/internal/config"
+	"github.com/HellsKitchen99/ticket-service/internal/domain"
 	httpHandlers "github.com/HellsKitchen99/ticket-service/internal/handlers/http"
 	"github.com/HellsKitchen99/ticket-service/internal/repository"
 	"github.com/HellsKitchen99/ticket-service/internal/security"
@@ -30,16 +31,6 @@ func Run() error {
 		return err
 	}
 
-	tokens := security.NewJWT(authConfig.Secret, authConfig.AccessTokenTTL)
-	authService, err := service.NewAuth(
-		tokens,
-		authConfig.StudentPassword,
-		authConfig.CommandantPassword,
-	)
-	if err != nil {
-		return err
-	}
-
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		return fmt.Errorf("DATABASE_URL is required")
@@ -54,11 +45,21 @@ func Run() error {
 	}
 	defer db.Close()
 
-	err = db.Ping(ctx)
-	cancel()
-	if err != nil {
+	if err := db.Ping(ctx); err != nil {
 		return fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
+
+	tokens := security.NewJWT(authConfig.Secret, authConfig.AccessTokenTTL)
+	authService := service.NewAuth(tokens, repository.NewUsers(db))
+	if err := authService.SeedAccount(ctx, domain.RoleCommandant, authConfig.CommandantPassword); err != nil {
+		return fmt.Errorf("seed commandant: %w", err)
+	}
+	if authConfig.StudentPassword != "" {
+		if err := authService.SeedAccount(ctx, domain.RoleStudent, authConfig.StudentPassword); err != nil {
+			return fmt.Errorf("seed legacy student: %w", err)
+		}
+	}
+	cancel()
 
 	ticketRepo := repository.NewTicketRepository(db)
 	ticketService := service.NewTicketService(ticketRepo)
